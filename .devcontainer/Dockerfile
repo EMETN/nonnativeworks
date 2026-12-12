@@ -1,5 +1,5 @@
 ARG CLAUDE_CODE_VERSION=latest
-ARG GIT_DELTA_VERSION=0.20.1
+ARG GIT_DELTA_VERSION=0.23.0
 ARG ZSH_IN_DOCKER_VERSION=1.2.1
 
 FROM node:24
@@ -107,7 +107,7 @@ ENV NPM_CONFIG_PREFIX=/usr/local/share/npm-global
 ENV PATH=$PATH:/usr/local/share/npm-global/bin
 
 # Install pnpm globally
-RUN npm install -g pnpm
+RUN npm install -g pnpm@12.29.0
 RUN pnpm -v
 
 # Set the default shell to zsh rather than sh
