@@ -107,7 +107,7 @@ ENV NPM_CONFIG_PREFIX=/usr/local/share/npm-global
 ENV PATH=$PATH:/usr/local/share/npm-global/bin
 
 # Install pnpm globally
-RUN npm install -g pnpm
+RUN npm install -g pnpm@12.29.0
 RUN pnpm -v
 
 # Set the default shell to zsh rather than sh
