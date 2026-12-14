@@ -11,10 +11,10 @@ export function stackIdArgs(stacks, projectRoot) {
     if (own.length > 1) {
         const list = own.map((s) => `${s.id} (${s.branch_context})`).join(', ');
         throw new Error(
-            `Several local stacks for this project: ${list}. Keep one and remove the rest with \`supabase stack destroy --stack-id <id>\`.`,
+            `Several local stacks for this project: ${list}. Keep one and remove the rest with \`supabase stack destroy --stack <id>\`.`,
         );
     }
-    return own.length ? ['--stack-id', own[0].id] : [];
+    return own.length ? ['--stack', own[0].id] : [];
 }
 
 export function currentStackIdArgs() {
