@@ -1,0 +1,95 @@
+name: Workday probe
+
+on:
+    push:
+        branches:
+            - ci/workday-probe
+    workflow_dispatch:
+
+jobs:
+    probe:
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        steps:
+            - uses: actions/setup-python@v7
+              with:
+                  python-version: '3.12'
+
+            - name: Install probe clients
+              run: |
+                  pip install curl_cffi playwright
+                  playwright install --with-deps chromium
+                  curl --version | head -1
+
+            - name: Probe Workday
+              shell: python
+              run: |
+                  import json, subprocess, time
+                  from curl_cffi import requests as cffi
+                  from playwright.sync_api import sync_playwright
+
+                  UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+                  TENANTS = [
+                      ('abb.wd3.myworkdayjobs.com', 'abb', 'External_Career_Page'),
+                      ('kone.wd3.myworkdayjobs.com', 'kone', 'Careers'),
+                      ('asml.wd3.myworkdayjobs.com', 'asml', 'ASMLEXT1'),
+                  ]
+                  ROUNDS = 5
+                  BODY = json.dumps({'appliedFacets': {}, 'limit': 20, 'offset': 0, 'searchText': ''})
+
+                  def report(method, tenant, i, status, mitigated, body):
+                      ok = status == 200 and body.lstrip().startswith('{')
+                      print(f'{method:10} {tenant:6} #{i}  {status}  cf-mitigated={mitigated or "-"}  {"OK" if ok else body[:60]!r}')
+
+                  def endpoint(host, company, site):
+                      return f'https://{host}/wday/cxs/{company}/{site}/jobs'
+
+                  def headers(host):
+                      return {
+                          'accept': 'application/json',
+                          'content-type': 'application/json',
+                          'origin': f'https://{host}',
+                          'referer': f'https://{host}/',
+                          'user-agent': UA,
+                      }
+
+                  print('== curl')
+                  for host, company, site in TENANTS:
+                      for i in range(ROUNDS):
+                          args = ['curl', '-s', '--compressed', '-D', '-', '-X', 'POST', '--data', BODY]
+                          for k, v in headers(host).items():
+                              args += ['-H', f'{k}: {v}']
+                          out = subprocess.run(args + [endpoint(host, company, site)], capture_output=True).stdout.decode('utf-8', 'replace')
+                          head, _, body = out.partition('\r\n\r\n')
+                          status = int(head.split(' ')[1]) if head.startswith('HTTP') else 0
+                          mitigated = next((l.split(':', 1)[1].strip() for l in head.split('\r\n') if l.lower().startswith('cf-mitigated')), None)
+                          report('curl', company, i, status, mitigated, body)
+                          time.sleep(0.5)
+
+                  print('== curl_cffi (chrome)')
+                  for host, company, site in TENANTS:
+                      s = cffi.Session(impersonate='chrome')
+                      for i in range(ROUNDS):
+                          r = s.post(endpoint(host, company, site), headers=headers(host), data=BODY)
+                          report('curl_cffi', company, i, r.status_code, r.headers.get('cf-mitigated'), r.text)
+                          time.sleep(0.5)
+
+                  print('== playwright chromium (in-page fetch)')
+                  with sync_playwright() as p:
+                      browser = p.chromium.launch()
+                      for host, company, site in TENANTS:
+                          page = browser.new_page()
+                          nav = page.goto(f'https://{host}/{site}', wait_until='domcontentloaded')
+                          print(f'navigate   {company:6} {nav.status if nav else "?"}  title={page.title()!r}')
+                          for i in range(ROUNDS):
+                              r = page.evaluate(
+                                  '''async ([url, body]) => {
+                                      const res = await fetch(url, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body });
+                                      return [res.status, res.headers.get('cf-mitigated'), await res.text()];
+                                  }''',
+                                  [endpoint(host, company, site), BODY],
+                              )
+                              report('playwright', company, i, *r)
+                              time.sleep(0.5)
+                          page.close()
+                      browser.close()
