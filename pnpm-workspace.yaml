@@ -36,3 +36,9 @@ minimumReleaseAgeExclude:
 supportedArchitectures:
   os: [current, darwin]
   cpu: [current, arm64]
+permissions:
+  posthog-js:
+    skills: true
+skills:
+  dirs:
+    - .claude/skills

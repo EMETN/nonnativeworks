@@ -14,10 +14,7 @@ describe('stackIdArgs', () => {
 
     test('reuses the stack started on another branch', () => {
         const stacks = [stack('abc', '/workspace', 'refs/heads/main')];
-        expect(stackIdArgs(stacks, '/workspace')).toEqual([
-            '--stack-id',
-            'abc',
-        ]);
+        expect(stackIdArgs(stacks, '/workspace')).toEqual(['--stack', 'abc']);
     });
 
     test("ignores other projects' stacks", () => {
@@ -31,7 +28,7 @@ describe('stackIdArgs', () => {
             stack('def', '/workspace', 'refs/heads/chore/x'),
         ];
         expect(() => stackIdArgs(stacks, '/workspace')).toThrow(
-            /supabase stack destroy --stack-id/,
+            /supabase stack destroy --stack/,
         );
     });
 });
