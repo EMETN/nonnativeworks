@@ -99,7 +99,7 @@ import {
     isCountryKey,
 } from './country-lookup';
 
-// No pause between requests: throttled ones back off in fetchWithBackoff.
+// Throttled requests pause the whole host in fetchWithBackoff.
 const CONCURRENCY = 5;
 
 /** Like Promise.all over `items`, but with at most `limit` in flight. */
@@ -207,8 +207,31 @@ function delay(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-const MAX_BACKOFF_RETRIES = 3;
-const BASE_BACKOFF_MS = 1000;
+const MAX_BACKOFF_RETRIES = 6;
+const BASE_BACKOFF_MS = 2000;
+const MAX_BACKOFF_MS = 60_000;
+
+// Per-host pacing shared by every concurrent worker: once Workday throttles us,
+// all requests to that host pause together instead of each retrying on its own
+// short timer and re-triggering the limit.
+const hostNextSlot = new Map<string, number>();
+
+/** Clears throttle cooldowns (tests). */
+export function resetWorkdayThrottle(): void {
+    hostNextSlot.clear();
+}
+
+async function waitForHostSlot(host: string): Promise<void> {
+    const wait = (hostNextSlot.get(host) ?? 0) - Date.now();
+    if (wait > 0) await delay(wait);
+}
+
+function pauseHost(host: string, ms: number): void {
+    hostNextSlot.set(
+        host,
+        Math.max(hostNextSlot.get(host) ?? 0, Date.now() + ms),
+    );
+}
 
 export function parseRetryAfterMs(header: string | null): number | null {
     if (!header) return null;
@@ -216,6 +239,13 @@ export function parseRetryAfterMs(header: string | null): number | null {
     if (!Number.isNaN(asSeconds)) return asSeconds * 1000;
     const asDate = Date.parse(header);
     return Number.isNaN(asDate) ? null : Math.max(0, asDate - Date.now());
+}
+
+function backoffMs(attempt: number): number {
+    return Math.min(
+        BASE_BACKOFF_MS * 2 ** attempt + Math.random() * 500,
+        MAX_BACKOFF_MS,
+    );
 }
 
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
@@ -234,15 +264,15 @@ async function fetchWithBackoff(
     url: string,
     init: RequestInit,
 ): Promise<Response> {
+    const host = new URL(url).host;
     for (let attempt = 0; ; attempt++) {
+        await waitForHostSlot(host);
         let res: Response;
         try {
             res = await curlFetch(url, init);
         } catch (e) {
             if (attempt < MAX_BACKOFF_RETRIES) {
-                await delay(
-                    BASE_BACKOFF_MS * 2 ** attempt + Math.random() * 250,
-                );
+                pauseHost(host, backoffMs(attempt));
                 continue;
             }
             throw e;
@@ -251,10 +281,15 @@ async function fetchWithBackoff(
             RETRYABLE_STATUSES.has(res.status) &&
             attempt < MAX_BACKOFF_RETRIES
         ) {
-            const wait =
+            const wait = Math.min(
                 parseRetryAfterMs(res.headers.get('retry-after')) ??
-                BASE_BACKOFF_MS * 2 ** attempt + Math.random() * 250;
-            await delay(wait);
+                    backoffMs(attempt),
+                MAX_BACKOFF_MS,
+            );
+            console.log(
+                `[workday] ${res.status} from ${host}, pausing ${Math.round(wait / 1000)}s (retry ${attempt + 1}/${MAX_BACKOFF_RETRIES})`,
+            );
+            pauseHost(host, wait);
             continue;
         }
         return res;

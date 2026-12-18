@@ -3,6 +3,7 @@ import {
     enrichWorkdayDescriptions,
     fetchWorkdayJobs,
     parseWorkdayUrl,
+    resetWorkdayThrottle,
 } from './workday';
 import type { RawJob } from './types';
 import { titleHash } from '../outcome-cache';
@@ -261,7 +262,10 @@ const tenantUrl = (company: string, site: string, query = '') =>
 const jobUrl = (company: string, site: string, id: string) =>
     `https://${company}.wd3.myworkdayjobs.com/en-US/${site}/job/${id}`;
 
-beforeEach(() => vi.spyOn(console, 'log').mockImplementation(() => {}));
+beforeEach(() => {
+    resetWorkdayThrottle();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+});
 afterEach(() => vi.restoreAllMocks());
 
 describe('fetchWorkdayJobs default mode (existing tenants)', () => {
